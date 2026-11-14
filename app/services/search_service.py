@@ -1,8 +1,15 @@
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit, urlunsplit
 
 import aiohttp
+from aiohttp_socks import (
+    ProxyConnectionError,
+    ProxyConnector,
+    ProxyError,
+    ProxyTimeoutError,
+)
 from loguru import logger
 
+from app.core.config import Settings
 from app.errors.base import (
     EmptyQueryError,
     InvalidInputKindError,
@@ -27,10 +34,16 @@ from app.providers.ytdlp import YtdlpProvider
 
 class SearchService:
     def __init__(
-        self, spotify_provider: SpotifyProvider, ytdlp_provider: YtdlpProvider
+        self,
+        spotify_provider: SpotifyProvider,
+        ytdlp_provider: YtdlpProvider,
+        settings: Settings,
     ) -> None:
         self.spotify_provider = spotify_provider
         self.ytdlp_provider = ytdlp_provider
+        self.proxy = (
+            settings.media_proxy.get_secret_value() if settings.media_proxy else None
+        )
 
     async def _parse_input(self, text: str) -> ParsedInput:
         value = text.strip()
@@ -183,13 +196,35 @@ class SearchService:
             )
         }
         timeout = aiohttp.ClientTimeout(total=10)
+        connector = None
+        request_proxy = self.proxy
+
+        if self.proxy is not None:
+            parsed_proxy = urlsplit(self.proxy)
+
+            if parsed_proxy.scheme in ("socks4", "socks5", "socks5h"):
+                request_proxy = None
+                rdns = parsed_proxy.scheme == "socks5h"
+                proxy_url = self.proxy
+
+                if rdns:
+                    proxy_url = urlunsplit(parsed_proxy._replace(scheme="socks5"))
+
+                connector = ProxyConnector.from_url(proxy_url, rdns=rdns)
+
         host = urlparse(url).hostname
-        logger.debug("TikTok URL resolution started host={}", host)
+        logger.debug(
+            "TikTok URL resolution started host={} proxy={}",
+            host,
+            self.proxy is not None,
+        )
 
         try:
             async with (
-                aiohttp.ClientSession(headers=headers, timeout=timeout) as session,
-                session.get(url, allow_redirects=True) as response,
+                aiohttp.ClientSession(
+                    headers=headers, timeout=timeout, connector=connector
+                ) as session,
+                session.get(url, allow_redirects=True, proxy=request_proxy) as response,
             ):
                 response.raise_for_status()
                 resolved_url = str(response.url)
@@ -199,14 +234,14 @@ class SearchService:
                     response.url.host,
                 )
                 return resolved_url
-        except TimeoutError as exc:
+        except (TimeoutError, ProxyTimeoutError) as exc:
             logger.warning("TikTok URL resolution timed out host={}", host)
             raise UrlResolutionError(
                 "TikTok short URL resolution timed out",
                 component="search",
                 operation_name="resolve_tiktok_url",
             ) from exc
-        except aiohttp.ClientError as exc:
+        except (aiohttp.ClientError, ProxyConnectionError, ProxyError) as exc:
             logger.warning(
                 "TikTok URL resolution failed host={} error={}",
                 host,

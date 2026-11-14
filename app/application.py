@@ -40,6 +40,7 @@ async def run_application(settings: Settings) -> None:
     search_service = SearchService(
         spotify_provider=spotify_provider,
         ytdlp_provider=ytdlp_provider,
+        settings=settings,
     )
     download_service = DownloadService(
         spotify_provider=spotify_provider,
