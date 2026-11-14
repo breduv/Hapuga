@@ -3,6 +3,7 @@ from urllib.parse import urlparse
 
 from loguru import logger
 
+from app.core.urls import normalize_host
 from app.errors.base import AppError, DownloadError
 from app.models.search import TIKTOK_HOSTS
 from app.providers.cover import CoverProvider
@@ -114,7 +115,7 @@ class DownloadService:
                 output_dir=output_dir,
             )
         except DownloadError as exc:
-            if urlparse(video_url).hostname not in TIKTOK_HOSTS:
+            if normalize_host(urlparse(video_url).hostname or "") not in TIKTOK_HOSTS:
                 raise
 
             logger.warning(

@@ -69,18 +69,20 @@ Compose mounts `./data` at `/app/data` for optional cookie files.
 | Send to the bot | Result |
 | --- | --- |
 | A song title or artist and title | Spotify search results with track selection buttons |
-| A Spotify track link | MP3 audio with Spotify metadata and cover art when available |
+| A Spotify track link | MP3 audio with Spotify metadata and cover art when available; `spotify.link` short links are resolved |
 | A regular YouTube video link | Available resolutions and an audio-only option |
 | A YouTube Shorts link | Video download |
 | A YouTube Music link | Audio download |
 | A TikTok video or photo-post link | Video or photo gallery; short links are resolved automatically |
 | An Instagram or Pinterest video link | Video download, subject to extractor support and access |
-| A VK / VK Video clip link | Clip download; supported paths begin with `/clip` or `/clips` |
+| A VK / VK Video link | A single video or clip; `/video…`, `/clip…`, `z=video…` / `z=clip…`, and `/video_ext.php` links are supported |
 | `/help` | Usage instructions in Telegram |
 
 Support is limited to the sources handled by
-[`SearchService`](app/services/search_service.py), even though yt-dlp itself
+the [`URL rules`](app/core/urls.py), even though yt-dlp itself
 supports more sites. Spotify albums and playlists are not supported.
+Profiles, feeds, and collections are rejected before downloading.
+Spotify and TikTok short links use `MEDIA_PROXY` when configured.
 The bot's Telegram interface is currently in Russian.
 
 ### Inline mode

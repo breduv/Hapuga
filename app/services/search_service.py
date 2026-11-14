@@ -1,4 +1,5 @@
-from urllib.parse import urlparse, urlsplit, urlunsplit
+import asyncio
+from urllib.parse import urljoin, urlparse, urlsplit, urlunsplit
 
 import aiohttp
 from aiohttp_socks import (
@@ -10,6 +11,12 @@ from aiohttp_socks import (
 from loguru import logger
 
 from app.core.config import Settings
+from app.core.urls import (
+    classify_url,
+    is_tiktok_short_link,
+    normalize_host,
+    spotify_track_reference,
+)
 from app.errors.base import (
     EmptyQueryError,
     InvalidInputKindError,
@@ -17,19 +24,16 @@ from app.errors.base import (
     UrlResolutionError,
 )
 from app.models.search import (
-    INSTAGRAM_HOSTS,
-    PINTEREST_HOSTS,
     SPOTIFY_HOSTS,
     TIKTOK_HOSTS,
-    TIKTOK_SHORT_HOSTS,
-    VK_HOSTS,
-    YOUTUBE_HOSTS,
-    YOUTUBE_MUSIC_HOSTS,
     InputKind,
     ParsedInput,
 )
 from app.providers.spotify import SpotifyProvider
 from app.providers.ytdlp import YtdlpProvider
+
+_RESOLUTION_TIMEOUT = 10
+_MAX_REDIRECTS = 5
 
 
 class SearchService:
@@ -55,75 +59,56 @@ class SearchService:
                 operation_name="parse_input",
             )
 
-        parsed = urlparse(value)
+        try:
+            parsed = urlparse(value)
+        except ValueError as exc:
+            raise UnsupportedUrlError(
+                "invalid URL", component="search", operation_name="parse_input"
+            ) from exc
 
         if parsed.scheme not in ("http", "https") and not parsed.netloc:
             return ParsedInput(InputKind.QUERY, value)
 
-        host = parsed.hostname
+        host = normalize_host(parsed.hostname or "")
 
-        if host is None:
+        if not host or parsed.scheme not in ("http", "https"):
             raise UnsupportedUrlError(
-                f"URL without host: {value}",
+                "URL must have an HTTP(S) scheme and a host",
                 component="search",
                 operation_name="parse_input",
             )
 
-        if host in YOUTUBE_MUSIC_HOSTS:
-            return ParsedInput(InputKind.AUDIO, value)
+        if host == "spotify.link" or is_tiktok_short_link(host, parsed.path):
+            platform = "Spotify" if host == "spotify.link" else "TikTok"
+            allowed_hosts = SPOTIFY_HOSTS if platform == "Spotify" else TIKTOK_HOSTS
+            value = await self._resolve_short_url(
+                value, platform=platform, allowed_hosts=allowed_hosts
+            )
+            parsed = urlparse(value)
+            host = normalize_host(parsed.hostname or "")
 
-        if host in SPOTIFY_HOSTS:
-            return ParsedInput(InputKind.SPOTIFY, value)
-
-        if host in YOUTUBE_HOSTS:
-            if parsed.path.startswith("/shorts/"):
-                return ParsedInput(InputKind.VIDEO, value)
-
-            return ParsedInput(InputKind.YOUTUBE, value)
-
-        if host in YOUTUBE_MUSIC_HOSTS:
-            return ParsedInput(InputKind.AUDIO, value)
-
-        if host in TIKTOK_HOSTS:
-            resolved_value = value
-            is_short_url = host in TIKTOK_SHORT_HOSTS or parsed.path.startswith("/t/")
-
-            if is_short_url:
-                resolved_value = await self._resolve_tiktok_short_url(value)
-                parsed = urlparse(resolved_value)
-
-                if parsed.hostname not in TIKTOK_HOSTS:
-                    raise UrlResolutionError(
-                        "TikTok short URL resolved to an unexpected host",
-                        component="search",
-                        operation_name="resolve_tiktok_url",
-                    )
-
-            if "/photo/" in parsed.path:
-                if parsed.hostname == "m.tiktok.com":
-                    parsed = parsed._replace(netloc="www.tiktok.com")
-                    resolved_value = parsed.geturl()
-
-                return ParsedInput(InputKind.PHOTO, resolved_value)
-
-            if "/video/" in parsed.path:
-                return ParsedInput(InputKind.VIDEO, resolved_value)
-
+        kind = classify_url(host, parsed.path, parsed.query)
+        reference = spotify_track_reference(value) if kind == InputKind.SPOTIFY else None
+        if kind is None or (kind == InputKind.SPOTIFY and reference is None):
             raise UnsupportedUrlError(
-                f"unsupported TikTok URL path: {parsed.path}",
+                f"unsupported URL host={host} path={parsed.path}",
                 component="search",
                 operation_name="parse_input",
+                public_message=(
+                    "Пришли ссылку на отдельный трек Spotify. "
+                    "Альбомы и плейлисты пока не поддерживаются"
+                    if host in SPOTIFY_HOSTS
+                    else "Эта ссылка не похожа на отдельную поддерживаемую публикацию. "
+                    "Пришли ссылку на трек, видео или фотопост"
+                ),
             )
 
-        if (
-            host in PINTEREST_HOSTS
-            or host in INSTAGRAM_HOSTS
-            or host in VK_HOSTS
-            and parsed.path.startswith(("/clip", "/clips"))
-        ):
-            return ParsedInput(InputKind.VIDEO, value)
+        if reference is not None:
+            value = reference
+        elif kind == InputKind.PHOTO and host == "m.tiktok.com":
+            value = parsed._replace(netloc="www.tiktok.com").geturl()
 
-        return ParsedInput(InputKind.UNSUPPORTED_URL, value)
+        return ParsedInput(kind, value)
 
     async def search(self, text: str) -> dict[str, str]:
         parsed_input = await self._parse_input(text)
@@ -187,7 +172,9 @@ class SearchService:
             operation_name="search",
         )
 
-    async def _resolve_tiktok_short_url(self, url: str) -> str:
+    async def _resolve_short_url(
+        self, url: str, *, platform: str, allowed_hosts: set[str]
+    ) -> str:
         headers = {
             "User-Agent": (
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -195,7 +182,12 @@ class SearchService:
                 "Chrome/125.0.0.0 Safari/537.36"
             )
         }
-        timeout = aiohttp.ClientTimeout(total=10)
+        timeout = aiohttp.ClientTimeout(total=_RESOLUTION_TIMEOUT)
+        operation = f"resolve_{platform.lower()}_url"
+        public_message = (
+            f"Не удалось раскрыть короткую ссылку {platform}. "
+            "Пришли полную ссылку на публикацию"
+        )
         connector = None
         request_proxy = self.proxy
 
@@ -214,42 +206,84 @@ class SearchService:
 
         host = urlparse(url).hostname
         logger.debug(
-            "TikTok URL resolution started host={} proxy={}",
+            "Short URL resolution started platform={} host={} proxy={}",
+            platform,
             host,
             self.proxy is not None,
         )
 
         try:
             async with (
+                asyncio.timeout(_RESOLUTION_TIMEOUT),
                 aiohttp.ClientSession(
                     headers=headers, timeout=timeout, connector=connector
                 ) as session,
-                session.get(url, allow_redirects=True, proxy=request_proxy) as response,
             ):
-                response.raise_for_status()
-                resolved_url = str(response.url)
-                logger.debug(
-                    "TikTok URL resolution completed status={} resolved_host={}",
-                    response.status,
-                    response.url.host,
-                )
-                return resolved_url
+                redirect_count = 0
+                while True:
+                    parsed = urlparse(url)
+                    if (
+                        parsed.scheme not in ("http", "https")
+                        or normalize_host(parsed.hostname or "") not in allowed_hosts
+                        or parsed.username is not None
+                        or parsed.password is not None
+                    ):
+                        raise UrlResolutionError(
+                            f"{platform} short URL redirects to an unsupported destination",
+                            component="search",
+                            operation_name=operation,
+                            public_message=public_message,
+                        )
+                    async with session.get(
+                        url, allow_redirects=False, proxy=request_proxy
+                    ) as response:
+                        response.raise_for_status()
+                        if response.status in (301, 302, 303, 307, 308):
+                            location = response.headers.get("Location")
+                            if not location or redirect_count == _MAX_REDIRECTS:
+                                raise UrlResolutionError(
+                                    f"{platform} short URL has invalid or too many redirects",
+                                    component="search",
+                                    operation_name=operation,
+                                    public_message=public_message,
+                                )
+                            url = urljoin(str(response.url), location)
+                            redirect_count += 1
+                            continue
+                        logger.debug(
+                            "Short URL resolution completed platform={} status={} resolved_host={}",
+                            platform,
+                            response.status,
+                            response.url.host,
+                        )
+                        return str(response.url)
         except (TimeoutError, ProxyTimeoutError) as exc:
-            logger.warning("TikTok URL resolution timed out host={}", host)
-            raise UrlResolutionError(
-                "TikTok short URL resolution timed out",
-                component="search",
-                operation_name="resolve_tiktok_url",
-            ) from exc
-        except (aiohttp.ClientError, ProxyConnectionError, ProxyError) as exc:
             logger.warning(
-                "TikTok URL resolution failed host={} error={}",
+                "Short URL resolution timed out platform={} host={}", platform, host
+            )
+            raise UrlResolutionError(
+                f"{platform} short URL resolution timed out",
+                component="search",
+                operation_name=operation,
+                public_message=public_message,
+            ) from exc
+        except (
+            aiohttp.ClientError,
+            ProxyConnectionError,
+            ProxyError,
+            OSError,
+            ValueError,
+        ) as exc:
+            logger.warning(
+                "Short URL resolution failed platform={} host={} error={}",
+                platform,
                 host,
                 exc.__class__.__name__,
             )
             raise UrlResolutionError(
-                "TikTok short URL resolution request failed",
+                f"{platform} short URL resolution request failed",
                 component="search",
-                operation_name="resolve_tiktok_url",
+                operation_name=operation,
                 details=str(exc),
+                public_message=public_message,
             ) from exc
