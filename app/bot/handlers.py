@@ -1,4 +1,5 @@
 import asyncio
+import re
 from html import escape
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -35,6 +36,11 @@ from app.errors.base import (
 from app.services.download_service import DownloadService
 from app.services.search_service import SearchService
 
+_SPOTIFY_ID_PATTERN = re.compile(r"[A-Za-z0-9]{1,64}")
+_YOUTUBE_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
+# Accept YouTube itags and their suffixes, rather than yt-dlp selectors like 'all'.
+_YOUTUBE_FORMAT_PATTERN = re.compile(r"(?:[0-9]+(?:[-.][A-Za-z0-9_-]+)*|sb[0-9]+)")
+
 
 class BotHandlers:
     def __init__(
@@ -46,6 +52,7 @@ class BotHandlers:
         self.search_service = search_service
         self.download_service = download_service
         self.inline_cache_chat_id = inline_cache_chat_id
+        self._inline_tasks: set[asyncio.Task[None]] = set()
 
     async def handle_start(self, msg: Message, bot: Bot) -> None:
         username = (await bot.me()).username
@@ -248,11 +255,18 @@ class BotHandlers:
 
             await callback.answer()
 
+            if len(data.encode("utf-8")) > 64:
+                raise InvalidCallbackDataError(
+                    "Callback data exceeds the Telegram payload limit",
+                    component="bot",
+                    operation_name="handle_callback",
+                )
+
             if data.startswith("sp:"):
                 track_id = data.removeprefix("sp:")
-                if not track_id:
+                if not _SPOTIFY_ID_PATTERN.fullmatch(track_id):
                     raise InvalidCallbackDataError(
-                        "Spotify callback track id is empty",
+                        "Spotify callback track id is invalid",
                         component="bot",
                         operation_name="handle_callback",
                     )
@@ -300,6 +314,14 @@ class BotHandlers:
                     )
 
                 _, video_id, format_id = parts
+                if not _YOUTUBE_ID_PATTERN.fullmatch(video_id) or (
+                    format_id != "-1" and not _YOUTUBE_FORMAT_PATTERN.fullmatch(format_id)
+                ):
+                    raise InvalidCallbackDataError(
+                        "YouTube callback video id or format id is invalid",
+                        component="bot",
+                        operation_name="handle_callback",
+                    )
                 video_url = f"https://www.youtube.com/watch?v={video_id}"
 
                 loading_msg = await msg.answer("Скачиваю...")
@@ -439,9 +461,11 @@ class BotHandlers:
             len(query),
         )
 
-        asyncio.create_task(
+        task = asyncio.create_task(
             self._process_chosen_inline_result(bot, chosen_inline_result)
         )
+        self._inline_tasks.add(task)
+        task.add_done_callback(self._inline_tasks.discard)
 
     async def _process_chosen_inline_result(
         self,
