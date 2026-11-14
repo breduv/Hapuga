@@ -15,6 +15,7 @@ from app.errors.base import (
 
 class GallerydlProvider:
     _config_lock = Lock()
+    _IMAGE_SUFFIXES = frozenset({".jpg", ".jpeg", ".png", ".webp"})
 
     def __init__(self, settings: Settings) -> None:
         self.proxy = (
@@ -82,7 +83,7 @@ class GallerydlProvider:
             files = sorted(
                 path
                 for path in output_dir.rglob("*")
-                if path.is_file() and not path.name.endswith(".part")
+                if path.is_file() and path.suffix.lower() in self._IMAGE_SUFFIXES
             )
         except OSError as exc:
             raise DownloadError(

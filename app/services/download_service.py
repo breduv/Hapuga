@@ -3,7 +3,7 @@ from urllib.parse import urlparse
 
 from loguru import logger
 
-from app.errors.base import DownloadError
+from app.errors.base import AppError, DownloadError
 from app.models.search import TIKTOK_HOSTS
 from app.providers.cover import CoverProvider
 from app.providers.gallerydl import GallerydlProvider
@@ -24,6 +24,58 @@ class DownloadService:
         self.cover_provaider = cover_provaider
         self.gallerydl_provider = gallerydl_provider
 
+    async def _prepare_audio(
+        self,
+        audio_path: Path,
+        output_dir: Path,
+        *,
+        title: str | None = None,
+        artist: str | None = None,
+        cover_url: str | None = None,
+        cover_path: Path | None = None,
+    ) -> Path | None:
+        if title is not None and artist is not None:
+            try:
+                await self.cover_provaider.set_mp3_metadata(
+                    audio_path, title=title, artist=artist
+                )
+            except AppError as exc:
+                logger.warning(
+                    "Audio metadata could not be written code={} operation_name={} details={}",
+                    exc.code,
+                    exc.operation_name,
+                    exc.details,
+                )
+
+        if cover_url is not None:
+            try:
+                cover_path = await self.cover_provaider.download_cover(
+                    cover_url, output_dir
+                )
+            except AppError as exc:
+                # Keep the extractor's cover if the replacement is unavailable.
+                logger.warning(
+                    "Audio cover could not be downloaded code={} operation_name={} details={}",
+                    exc.code,
+                    exc.operation_name,
+                    exc.details,
+                )
+
+        if cover_path is not None:
+            try:
+                await self.cover_provaider.set_mp3_cover(audio_path, cover_path)
+            except AppError as exc:
+                logger.warning(
+                    "Audio cover could not be embedded code={} operation_name={} details={}",
+                    exc.code,
+                    exc.operation_name,
+                    exc.details,
+                )
+                # Do not pass potentially unusable artwork to Telegram either.
+                return None
+
+        return cover_path
+
     async def download_media(
         self,
         media: dict[str, str],
@@ -41,23 +93,14 @@ class DownloadService:
                 output_dir=output_dir,
             )
 
-            title = media.get("title")
-            artist = media.get("artist")
-
-            if title is not None and artist is not None:
-                await self.cover_provaider.set_mp3_metadata(
-                    audio_path, title=title, artist=artist
-                )
-
-            cover_url = media.get("cover_url")
-
-            if cover_url is not None:
-                cover_path = await self.cover_provaider.download_cover(
-                    cover_url, output_dir
-                )
-
-            if cover_path is not None:
-                await self.cover_provaider.set_mp3_cover(audio_path, cover_path)
+            cover_path = await self._prepare_audio(
+                audio_path,
+                output_dir,
+                title=media.get("title"),
+                artist=media.get("artist"),
+                cover_url=media.get("cover_url"),
+                cover_path=cover_path,
+            )
 
             logger.info("Audio download completed cover={}", cover_path is not None)
             return audio_path, cover_path
@@ -106,17 +149,14 @@ class DownloadService:
             output_dir=output_dir,
         )
 
-        await self.cover_provaider.set_mp3_metadata(
-            audio_path, title=track.title, artist=track.artist
+        cover_path = await self._prepare_audio(
+            audio_path,
+            output_dir,
+            title=track.title,
+            artist=track.artist,
+            cover_url=track.cover_url,
+            cover_path=cover_path,
         )
-
-        if track.cover_url is not None:
-            cover_path = await self.cover_provaider.download_cover(
-                track.cover_url, output_dir
-            )
-
-        if cover_path is not None:
-            await self.cover_provaider.set_mp3_cover(audio_path, cover_path)
 
         logger.info(
             "Spotify selection download completed cover={}", cover_path is not None
@@ -132,8 +172,9 @@ class DownloadService:
                 url, output_dir
             )
 
-            if cover_path is not None:
-                await self.cover_provaider.set_mp3_cover(audio_path, cover_path)
+            cover_path = await self._prepare_audio(
+                audio_path, output_dir, cover_path=cover_path
+            )
 
             logger.info(
                 "YouTube audio download completed cover={}", cover_path is not None

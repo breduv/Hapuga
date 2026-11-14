@@ -3,7 +3,12 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 import aiohttp
-from aiohttp_socks import ProxyConnector
+from aiohttp_socks import (
+    ProxyConnectionError,
+    ProxyConnector,
+    ProxyError,
+    ProxyTimeoutError,
+)
 from loguru import logger
 from mutagen._util import MutagenError
 from mutagen.easyid3 import EasyID3
@@ -20,6 +25,8 @@ from app.errors.base import (
 
 
 class CoverProvider:
+    MAX_COVER_BYTES = 8 * 1024 * 1024
+
     def __init__(self, settings: Settings) -> None:
         self.proxy = (
             settings.media_proxy.get_secret_value()
@@ -30,7 +37,6 @@ class CoverProvider:
     async def download_cover(
         self, url: str, output_dir: Path, filename: str = "cover.jpg"
     ) -> Path:
-        cover_path = output_dir / filename
         timeout = aiohttp.ClientTimeout(total=10)
         connector = None
         request_proxy = self.proxy
@@ -67,7 +73,15 @@ class CoverProvider:
                         public_message="Не удалось скачать обложку трека. Попробуй позже",
                     )
 
-                content = await response.read()
+                content = bytearray()
+                async for chunk in response.content.iter_chunked(64 * 1024):
+                    if len(content) + len(chunk) > self.MAX_COVER_BYTES:
+                        raise DownloadError(
+                            "cover response is too large",
+                            component="cover",
+                            operation_name="download_cover",
+                        )
+                    content.extend(chunk)
 
             if not content:
                 raise DownloadError(
@@ -77,12 +91,26 @@ class CoverProvider:
                     public_message="Не удалось скачать обложку трека. Попробуй позже",
                 )
 
+            if content.startswith(b"\xff\xd8\xff"):
+                suffix = ".jpg"
+            elif content.startswith(b"\x89PNG\r\n\x1a\n"):
+                suffix = ".png"
+            elif content.startswith(b"RIFF") and content[8:12] == b"WEBP":
+                suffix = ".webp"
+            else:
+                raise DownloadError(
+                    "cover response is not a supported image",
+                    component="cover",
+                    operation_name="download_cover",
+                )
+
+            cover_path = output_dir / f"{Path(filename).stem}{suffix}"
             cover_path.write_bytes(content)
 
         except DownloadError:
             raise
 
-        except TimeoutError as exc:
+        except (TimeoutError, ProxyTimeoutError) as exc:
             raise ProviderTimeoutError(
                 "cover download timed out",
                 component="cover",
@@ -90,7 +118,7 @@ class CoverProvider:
                 public_message="Сервис обложек не ответил вовремя. Попробуй позже",
             ) from exc
 
-        except aiohttp.ClientError as exc:
+        except (aiohttp.ClientError, ProxyConnectionError, ProxyError) as exc:
             raise DownloadError(
                 "cover download request failed",
                 component="cover",

@@ -59,8 +59,11 @@ class SpotifyProvider:
         if (
             not isinstance(album, dict)
             or not isinstance(artists, list)
+            or not artists
             or not isinstance(title, str)
+            or not title.strip()
             or not isinstance(track_id, str)
+            or not track_id.strip()
         ):
             raise UnexpectedResponseError(
                 "Spotify returned invalid track payload",
@@ -83,7 +86,11 @@ class SpotifyProvider:
 
         artist_names: list[str] = []
         for artist in artists:
-            if not isinstance(artist, dict) or not isinstance(artist.get("name"), str):
+            if (
+                not isinstance(artist, dict)
+                or not isinstance(artist.get("name"), str)
+                or not artist["name"].strip()
+            ):
                 raise UnexpectedResponseError(
                     "Spotify returned invalid track artists",
                     component="spotify",
@@ -250,6 +257,26 @@ class SpotifyProvider:
                 public_message="В Spotify ничего не найдено по этому запросу",
             )
 
-        tracks = [self._convert_track(item) for item in items]
+        tracks: list[TrackInfo] = []
+        for item in items:
+            if not isinstance(item, dict) or item.get("is_local") is True:
+                logger.warning("Skipping unusable Spotify search item")
+                continue
+
+            try:
+                tracks.append(self._convert_track(item))
+            except UnexpectedResponseError as exc:
+                logger.warning(
+                    "Skipping invalid Spotify search item message={}", exc.message
+                )
+
+        if not tracks:
+            raise EmptyResponseError(
+                f"Spotify search returned no usable tracks for query: {query}",
+                component="spotify",
+                operation_name="search_tracks",
+                public_message="В Spotify ничего не найдено по этому запросу",
+            )
+
         logger.debug("Spotify search request completed results_count={}", len(tracks))
         return tracks
