@@ -61,7 +61,9 @@ class BotHandlers:
             "Пришли мне название трека или ссылку, а я попробую вернуть готовый файл\n"
         )
         if username:
-            text += f"В любом чате можно использовать inline-режим: @{username} <ссылка>\n"
+            text += (
+                f"В любом чате можно использовать inline-режим: @{username} <ссылка>\n"
+            )
         text += "\nПодробная инструкция: /help"
 
         await msg.answer(text)
@@ -124,7 +126,7 @@ class BotHandlers:
                         with TemporaryDirectory() as temp_dir:
                             (
                                 file_path,
-                                cover_path,
+                                thumbnail_path,
                             ) = await self.download_service.download_media(
                                 response,
                                 Path(temp_dir),
@@ -132,8 +134,8 @@ class BotHandlers:
 
                             await msg.answer_audio(
                                 audio=FSInputFile(file_path),
-                                thumbnail=FSInputFile(cover_path)
-                                if cover_path is not None
+                                thumbnail=FSInputFile(thumbnail_path)
+                                if thumbnail_path is not None
                                 else None,
                             )
                             logger.info("Audio sent user_id={}", msg.from_user.id)
@@ -284,7 +286,7 @@ class BotHandlers:
                         with TemporaryDirectory() as temp_dir:
                             (
                                 file_path,
-                                cover_path,
+                                thumbnail_path,
                             ) = await self.download_service.download_on_spotify(
                                 track_id,
                                 Path(temp_dir),
@@ -292,8 +294,8 @@ class BotHandlers:
 
                             await msg.answer_audio(
                                 audio=FSInputFile(file_path),
-                                thumbnail=FSInputFile(cover_path)
-                                if cover_path is not None
+                                thumbnail=FSInputFile(thumbnail_path)
+                                if thumbnail_path is not None
                                 else None,
                             )
                             logger.info(
@@ -315,7 +317,8 @@ class BotHandlers:
 
                 _, video_id, format_id = parts
                 if not _YOUTUBE_ID_PATTERN.fullmatch(video_id) or (
-                    format_id != "-1" and not _YOUTUBE_FORMAT_PATTERN.fullmatch(format_id)
+                    format_id != "-1"
+                    and not _YOUTUBE_FORMAT_PATTERN.fullmatch(format_id)
                 ):
                     raise InvalidCallbackDataError(
                         "YouTube callback video id or format id is invalid",
@@ -341,7 +344,7 @@ class BotHandlers:
                         with TemporaryDirectory() as temp_dir:
                             (
                                 file_path,
-                                cover_path,
+                                thumbnail_path,
                             ) = await self.download_service.download_on_youtube(
                                 video_url,
                                 format_id,
@@ -351,8 +354,8 @@ class BotHandlers:
                             if format_id == "-1":
                                 await msg.answer_audio(
                                     audio=FSInputFile(file_path),
-                                    thumbnail=FSInputFile(cover_path)
-                                    if cover_path is not None
+                                    thumbnail=FSInputFile(thumbnail_path)
+                                    if thumbnail_path is not None
                                     else None,
                                 )
                                 logger.info(
@@ -544,13 +547,15 @@ class BotHandlers:
             return
 
         if response.get("audio") is not None:
-            file_path, cover_path = await self.download_service.download_media(
+            file_path, thumbnail_path = await self.download_service.download_media(
                 response, temp_dir
             )
             upload_msg = await bot.send_audio(
                 chat_id=self.inline_cache_chat_id or chosen_inline_result.from_user.id,
                 audio=FSInputFile(file_path),
-                thumbnail=FSInputFile(cover_path) if cover_path is not None else None,
+                thumbnail=FSInputFile(thumbnail_path)
+                if thumbnail_path is not None
+                else None,
                 title=response.get("title"),
                 performer=response.get("artist"),
                 disable_notification=True,

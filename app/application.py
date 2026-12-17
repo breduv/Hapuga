@@ -6,9 +6,9 @@ from loguru import logger
 
 from app.bot.router import setup_router
 from app.core.config import Settings
-from app.providers.cover import CoverProvider
 from app.providers.gallerydl import GallerydlProvider
 from app.providers.spotify import SpotifyProvider
+from app.providers.thumbnail import CoverProvider
 from app.providers.ytdlp import YtdlpProvider
 from app.services.download_service import DownloadService
 from app.services.search_service import SearchService

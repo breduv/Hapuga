@@ -88,7 +88,9 @@ class SearchService:
             host = normalize_host(parsed.hostname or "")
 
         kind = classify_url(host, parsed.path, parsed.query)
-        reference = spotify_track_reference(value) if kind == InputKind.SPOTIFY else None
+        reference = (
+            spotify_track_reference(value) if kind == InputKind.SPOTIFY else None
+        )
         if kind is None or (kind == InputKind.SPOTIFY and reference is None):
             raise UnsupportedUrlError(
                 f"unsupported URL host={host} path={parsed.path}",

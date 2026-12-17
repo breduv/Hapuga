@@ -1,0 +1,7 @@
+**
+!app/
+!app/**
+!main.py
+!requirements.txt
+**/__pycache__/
+**/*.py[cod]

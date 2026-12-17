@@ -1,4 +1,5 @@
 import asyncio
+import subprocess
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
@@ -26,6 +27,8 @@ from app.errors.base import (
 
 class CoverProvider:
     MAX_COVER_BYTES = 8 * 1024 * 1024
+    TELEGRAM_THUMBNAIL_MAX_SIDE = 320
+    TELEGRAM_THUMBNAIL_MAX_BYTES = 200_000
 
     def __init__(self, settings: Settings) -> None:
         self.proxy = (
@@ -138,6 +141,59 @@ class CoverProvider:
 
         logger.info("Cover downloaded size_bytes={}", len(content))
         return cover_path
+
+    def _create_telegram_thumbnail(self, cover_path: Path) -> Path:
+        thumbnail_path = cover_path.with_name(f"{cover_path.stem}.telegram-thumbnail.jpg")
+        scale = f"min(1,{self.TELEGRAM_THUMBNAIL_MAX_SIDE}/max(iw,ih))"
+        resize = f"scale='max(1,iw*{scale})':'max(1,ih*{scale})',setsar=1"
+
+        try:
+            for quality in ("3", "10"):
+                result = subprocess.run(
+                    [
+                        "ffmpeg",
+                        "-v", "error",
+                        "-xerror",
+                        "-f", "image2",
+                        "-pattern_type", "none",
+                        "-i", str(cover_path),
+                        "-vf", resize,
+                        "-frames:v", "1",
+                        "-c:v", "mjpeg",
+                        "-pix_fmt", "yuvj420p",
+                        "-q:v", quality,
+                        "-f", "image2pipe",
+                        "pipe:1",
+                    ],
+                    capture_output=True,
+                    check=True,
+                    timeout=10,
+                )
+                if 0 < len(result.stdout) < self.TELEGRAM_THUMBNAIL_MAX_BYTES:
+                    thumbnail_path.write_bytes(result.stdout)
+                    return thumbnail_path
+
+        except (OSError, subprocess.SubprocessError) as exc:
+            details = (
+                exc.stderr.decode(errors="replace").strip()
+                if isinstance(exc, subprocess.CalledProcessError) and exc.stderr
+                else str(exc)
+            )
+            raise DownloadError(
+                "failed to create Telegram thumbnail",
+                component="cover",
+                operation_name="create_telegram_thumbnail",
+                details=details,
+            ) from exc
+
+        raise DownloadError(
+            "FFmpeg produced no thumbnail within Telegram's size limit",
+            component="cover",
+            operation_name="create_telegram_thumbnail",
+        )
+
+    async def create_telegram_thumbnail(self, cover_path: Path) -> Path:
+        return await asyncio.to_thread(self._create_telegram_thumbnail, cover_path)
 
     def _set_mp3_cover(self, mp3_path: Path, cover_path: Path) -> None:
         try:

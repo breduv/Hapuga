@@ -67,7 +67,7 @@ def classify_url(host: str, path: str, query: str = "") -> InputKind | None:
         return None
 
     if host in TIKTOK_HOSTS:
-        match = re.fullmatch(r"/@[^/]+/(photo|video)/[0-9]+/?", path)
+        match = re.fullmatch(r"/@[^/]*/(photo|video)/[0-9]+/?", path)
         if match:
             return InputKind.PHOTO if match[1] == "photo" else InputKind.VIDEO
         return None

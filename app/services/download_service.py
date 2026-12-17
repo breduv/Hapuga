@@ -6,9 +6,9 @@ from loguru import logger
 from app.core.urls import normalize_host
 from app.errors.base import AppError, DownloadError
 from app.models.search import TIKTOK_HOSTS
-from app.providers.cover import CoverProvider
 from app.providers.gallerydl import GallerydlProvider
 from app.providers.spotify import SpotifyProvider
+from app.providers.thumbnail import CoverProvider
 from app.providers.ytdlp import YtdlpProvider
 
 
@@ -62,20 +62,29 @@ class DownloadService:
                     exc.details,
                 )
 
-        if cover_path is not None:
-            try:
-                await self.cover_provaider.set_mp3_cover(audio_path, cover_path)
-            except AppError as exc:
-                logger.warning(
-                    "Audio cover could not be embedded code={} operation_name={} details={}",
-                    exc.code,
-                    exc.operation_name,
-                    exc.details,
-                )
-                # Do not pass potentially unusable artwork to Telegram either.
-                return None
+        if cover_path is None:
+            return None
 
-        return cover_path
+        try:
+            await self.cover_provaider.set_mp3_cover(audio_path, cover_path)
+        except AppError as exc:
+            logger.warning(
+                "Audio cover could not be embedded code={} operation_name={} details={}",
+                exc.code,
+                exc.operation_name,
+                exc.details,
+            )
+
+        try:
+            return await self.cover_provaider.create_telegram_thumbnail(cover_path)
+        except AppError as exc:
+            logger.warning(
+                "Audio thumbnail could not be created code={} message={} details={}",
+                exc.code,
+                exc.message,
+                exc.details,
+            )
+            return None
 
     async def download_media(
         self,
@@ -94,7 +103,7 @@ class DownloadService:
                 output_dir=output_dir,
             )
 
-            cover_path = await self._prepare_audio(
+            thumbnail_path = await self._prepare_audio(
                 audio_path,
                 output_dir,
                 title=media.get("title"),
@@ -103,8 +112,10 @@ class DownloadService:
                 cover_path=cover_path,
             )
 
-            logger.info("Audio download completed cover={}", cover_path is not None)
-            return audio_path, cover_path
+            logger.info(
+                "Audio download completed thumbnail={}", thumbnail_path is not None
+            )
+            return audio_path, thumbnail_path
 
         logger.info("Video download started")
         video_url = media["video"]
@@ -150,7 +161,7 @@ class DownloadService:
             output_dir=output_dir,
         )
 
-        cover_path = await self._prepare_audio(
+        thumbnail_path = await self._prepare_audio(
             audio_path,
             output_dir,
             title=track.title,
@@ -160,9 +171,10 @@ class DownloadService:
         )
 
         logger.info(
-            "Spotify selection download completed cover={}", cover_path is not None
+            "Spotify selection download completed thumbnail={}",
+            thumbnail_path is not None,
         )
-        return audio_path, cover_path
+        return audio_path, thumbnail_path
 
     async def download_on_youtube(
         self, url: str, format_id: str, output_dir: Path
@@ -173,14 +185,15 @@ class DownloadService:
                 url, output_dir
             )
 
-            cover_path = await self._prepare_audio(
+            thumbnail_path = await self._prepare_audio(
                 audio_path, output_dir, cover_path=cover_path
             )
 
             logger.info(
-                "YouTube audio download completed cover={}", cover_path is not None
+                "YouTube audio download completed thumbnail={}",
+                thumbnail_path is not None,
             )
-            return audio_path, cover_path
+            return audio_path, thumbnail_path
 
         video_path = await self.ytdlp_provider.download_video(
             url, output_dir, format_id
