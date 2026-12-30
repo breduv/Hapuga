@@ -65,7 +65,7 @@ Compose mounts `./data` at `/app/data` for optional cookie files.
 
 **Upgrading from Spotify search?** Keep your existing `.env`. You can remove
 the Spotify client ID and secret. Run `docker compose up -d --build` to install
-the new dependencies. Track buttons in older messages still work as Spotify links.
+the new dependencies.
 
 ## Usage
 

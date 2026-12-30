@@ -37,7 +37,6 @@ from app.errors.base import (
 from app.services.download_service import DownloadService
 from app.services.search_service import SearchService
 
-_SPOTIFY_ID_PATTERN = re.compile(r"[A-Za-z0-9]{1,64}")
 _YOUTUBE_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
 # Accept YouTube itags and their suffixes, rather than yt-dlp selectors like 'all'.
 _YOUTUBE_FORMAT_PATTERN = re.compile(r"(?:[0-9]+(?:[-.][A-Za-z0-9_-]+)*|sb[0-9]+)")
@@ -190,7 +189,7 @@ class BotHandlers:
             keyboard = build_search_results_keyboard(response)
             text = "Выбери вариант:"
 
-            if any(key.startswith(("ym:", "sp:")) for key in response):
+            if any(key.startswith("ym:") for key in response):
                 text = "Выбери трек:"
             elif any(key.startswith("yt:") for key in response):
                 text = "Выбери формат:"
@@ -251,12 +250,9 @@ class BotHandlers:
                     operation_name="handle_callback",
                 )
 
-            if data.startswith(("ym:", "sp:")):
-                source, _, track_id = data.partition(":")
-                pattern = (
-                    YOUTUBE_MUSIC_ID_PATTERN if source == "ym" else _SPOTIFY_ID_PATTERN
-                )
-                if not pattern.fullmatch(track_id):
+            if data.startswith("ym:"):
+                track_id = data.removeprefix("ym:")
+                if not YOUTUBE_MUSIC_ID_PATTERN.fullmatch(track_id):
                     raise InvalidCallbackDataError(
                         "Music callback track id is invalid",
                         component="bot",
@@ -273,11 +269,7 @@ class BotHandlers:
                         ),
                         action=ChatAction.UPLOAD_DOCUMENT,
                     ):
-                        media = (
-                            await self.search_service.youtube_music_audio(track_id)
-                            if source == "ym"
-                            else await self.search_service.spotify_audio(track_id)
-                        )
+                        media = await self.search_service.youtube_music_audio(track_id)
                         await self._send_audio(msg, media)
                         logger.info(
                             "Music audio sent user_id={}", callback.from_user.id

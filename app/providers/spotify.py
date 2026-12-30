@@ -19,7 +19,7 @@ _EMBED_DATA = re.compile(
 
 
 class SpotifyProvider:
-    """Resolve shared track links and old buttons using public embed metadata."""
+    """Resolve Spotify track links using public embed metadata."""
 
     def __init__(self, settings: Settings) -> None:
         proxy = (
