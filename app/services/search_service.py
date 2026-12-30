@@ -1,4 +1,6 @@
 import asyncio
+from collections import OrderedDict
+from dataclasses import replace
 from urllib.parse import urljoin, urlparse, urlsplit, urlunsplit
 
 import aiohttp
@@ -15,14 +17,18 @@ from app.core.urls import (
     classify_url,
     is_tiktok_short_link,
     normalize_host,
-    spotify_track_reference,
+    spotify_track_id,
+    youtube_music_id,
 )
 from app.errors.base import (
     EmptyQueryError,
+    EmptyResponseError,
     InvalidInputKindError,
+    TrackFetchError,
     UnsupportedUrlError,
     UrlResolutionError,
 )
+from app.models.media import TrackInfo
 from app.models.search import (
     SPOTIFY_HOSTS,
     TIKTOK_HOSTS,
@@ -30,20 +36,26 @@ from app.models.search import (
     ParsedInput,
 )
 from app.providers.spotify import SpotifyProvider
+from app.providers.youtube_music import YouTubeMusicProvider
 from app.providers.ytdlp import YtdlpProvider
+from app.services.track_matching import match_track
 
 _RESOLUTION_TIMEOUT = 10
 _MAX_REDIRECTS = 5
+_MAX_CACHED_TRACKS = 1024
 
 
 class SearchService:
     def __init__(
         self,
         spotify_provider: SpotifyProvider,
+        music_provider: YouTubeMusicProvider,
         ytdlp_provider: YtdlpProvider,
         settings: Settings,
     ) -> None:
         self.spotify_provider = spotify_provider
+        self.music_provider = music_provider
+        self._tracks: OrderedDict[str, TrackInfo] = OrderedDict()
         self.ytdlp_provider = ytdlp_provider
         self.proxy = (
             settings.media_proxy.get_secret_value() if settings.media_proxy else None
@@ -88,9 +100,7 @@ class SearchService:
             host = normalize_host(parsed.hostname or "")
 
         kind = classify_url(host, parsed.path, parsed.query)
-        reference = (
-            spotify_track_reference(value) if kind == InputKind.SPOTIFY else None
-        )
+        reference = spotify_track_id(value) if kind == InputKind.SPOTIFY else None
         if kind is None or (kind == InputKind.SPOTIFY and reference is None):
             raise UnsupportedUrlError(
                 f"unsupported URL host={host} path={parsed.path}",
@@ -112,15 +122,61 @@ class SearchService:
 
         return ParsedInput(kind, value)
 
+    def _remember(self, track: TrackInfo) -> None:
+        self._tracks[track.track_id] = track
+        self._tracks.move_to_end(track.track_id)
+        if len(self._tracks) > _MAX_CACHED_TRACKS:
+            self._tracks.popitem(last=False)
+
+    async def youtube_music_audio(
+        self, video_id: str, url: str | None = None
+    ) -> dict[str, str]:
+        url = url or f"https://music.youtube.com/watch?v={video_id}"
+        track = self._tracks.get(video_id)
+        if track is None:
+            track = await self.music_provider.get_track(video_id)
+            if track:
+                self._remember(track)
+        return track.as_audio(url) if track else {"audio": url}
+
+    async def spotify_audio(self, track_id: str) -> dict[str, str]:
+        track = await self.spotify_provider.get_track(track_id)
+        # The keyboard's SEARCH_LIMIT must not restrict automatic matching.
+        try:
+            candidates = await self.music_provider.search_tracks(
+                f"{track.artist} - {track.title}", limit=10
+            )
+        except EmptyResponseError:
+            candidates = []
+        match = match_track(track, candidates)
+        if match is None:
+            raise TrackFetchError(
+                "No matching YouTube Music recording for Spotify track",
+                component="search",
+                operation_name="spotify_audio",
+                public_message=(
+                    "Не удалось подобрать эту версию в YouTube Music. "
+                    "Пришли название трека, чтобы выбрать запись вручную"
+                ),
+            )
+        metadata = replace(
+            track,
+            album=track.album or match.album,
+            cover_url=track.cover_url or match.cover_url,
+        )
+        return metadata.as_audio(f"https://music.youtube.com/watch?v={match.track_id}")
+
     async def search(self, text: str) -> dict[str, str]:
         parsed_input = await self._parse_input(text)
         logger.debug("Search input parsed source={}", parsed_input.source)
 
         if parsed_input.source == InputKind.QUERY:
-            results = await self.spotify_provider.search_tracks(parsed_input.query)
-            logger.info("Spotify search completed results_count={}", len(results))
+            results = await self.music_provider.search_tracks(parsed_input.query)
+            logger.info("YouTube Music search completed results_count={}", len(results))
+            for track in results:
+                self._remember(track)
             return {
-                f"sp:{track.track_id}": f"{track.artist} - {track.title}"
+                f"ym:{track.track_id}": f"{track.artist} - {track.title}"
                 for track in results
             }
 
@@ -139,20 +195,12 @@ class SearchService:
             return results
 
         if parsed_input.source == InputKind.SPOTIFY:
-            track = await self.spotify_provider.get_track(parsed_input.query)
-            logger.info("Spotify track resolved track_id={}", track.track_id)
-            result = {
-                "audio": f"{track.artist} - {track.title}",
-                "title": track.title,
-                "artist": track.artist,
-            }
-
-            cover_url = track.cover_url
-            if cover_url:
-                result["cover_url"] = cover_url
-            return result
+            return await self.spotify_audio(parsed_input.query)
 
         if parsed_input.source == InputKind.AUDIO:
+            video_id = youtube_music_id(parsed_input.query)
+            if video_id:
+                return await self.youtube_music_audio(video_id, parsed_input.query)
             return {"audio": parsed_input.query}
 
         if parsed_input.source == InputKind.VIDEO:

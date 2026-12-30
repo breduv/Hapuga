@@ -30,7 +30,7 @@ def configure_logging(level: str) -> None:
         "aiogram",
         "aiohttp",
         "asyncio",
-        "spotipy",
+        "ytmusicapi",
         "urllib3",
         "gallery-dl",
     ):

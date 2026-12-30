@@ -16,6 +16,7 @@ from app.models.search import (
 )
 
 _SPOTIFY_TRACK_PATH = re.compile(r"/(?:intl-[A-Za-z]{2}/)?track/([A-Za-z0-9]+)/?")
+YOUTUBE_MUSIC_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{11}")
 
 
 def normalize_host(host: str) -> str:
@@ -29,12 +30,24 @@ def is_tiktok_short_link(host: str, path: str) -> bool:
     )
 
 
-def spotify_track_reference(url: str) -> str | None:
+def spotify_track_id(url: str) -> str | None:
     parsed = urlparse(url)
     if normalize_host(parsed.hostname or "") != "open.spotify.com":
         return None
     match = _SPOTIFY_TRACK_PATH.fullmatch(parsed.path)
-    return f"spotify:track:{match[1]}" if match else None
+    return match[1] if match else None
+
+
+def youtube_music_id(url: str) -> str | None:
+    parsed = urlparse(url)
+    if normalize_host(parsed.hostname or "") not in YOUTUBE_MUSIC_HOSTS:
+        return None
+    if parsed.path == "/watch":
+        ids = parse_qs(parsed.query).get("v", [])
+        video_id = ids[0] if len(ids) == 1 else ""
+    else:
+        video_id = parsed.path.rstrip("/").rsplit("/", 1)[-1]
+    return video_id if YOUTUBE_MUSIC_ID_PATTERN.fullmatch(video_id) else None
 
 
 def classify_url(host: str, path: str, query: str = "") -> InputKind | None:

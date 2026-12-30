@@ -28,6 +28,7 @@ from aiogram.utils.chat_action import ChatActionSender
 from loguru import logger
 
 from app.bot.keyboard import build_search_results_keyboard
+from app.core.urls import YOUTUBE_MUSIC_ID_PATTERN
 from app.errors.base import (
     AppError,
     InvalidCallbackDataError,
@@ -77,8 +78,8 @@ class BotHandlers:
             "Отправь ссылку или название трека. "
             "Если бот предложит варианты, выбери нужный кнопкой.\n\n"
             "📎 <b>Что можно скачать</b>\n"
-            "• <b>Аудио</b> — поиск треков по названию и скачивание по ссылкам "
-            "на треки Spotify и YouTube Music.\n"
+            "• <b>Аудио</b> — поиск в YouTube Music по названию или исполнителю. "
+            "Можно прислать ссылку на трек из Spotify или YouTube Music.\n"
             "• <b>Видео</b> — YouTube, Shorts, TikTok, Instagram, Pinterest и VK Клипы. "
             "Для обычных видео YouTube можно выбрать качество или <b>Только звук</b>.\n"
             "• <b>Фото</b> — фотогалереи TikTok.\n\n"
@@ -123,22 +124,8 @@ class BotHandlers:
                         ),
                         action=ChatAction.UPLOAD_DOCUMENT,
                     ):
-                        with TemporaryDirectory() as temp_dir:
-                            (
-                                file_path,
-                                thumbnail_path,
-                            ) = await self.download_service.download_media(
-                                response,
-                                Path(temp_dir),
-                            )
-
-                            await msg.answer_audio(
-                                audio=FSInputFile(file_path),
-                                thumbnail=FSInputFile(thumbnail_path)
-                                if thumbnail_path is not None
-                                else None,
-                            )
-                            logger.info("Audio sent user_id={}", msg.from_user.id)
+                        await self._send_audio(msg, response)
+                        logger.info("Audio sent user_id={}", msg.from_user.id)
                 finally:
                     await self._delete_message(loading_msg)
 
@@ -203,7 +190,7 @@ class BotHandlers:
             keyboard = build_search_results_keyboard(response)
             text = "Выбери вариант:"
 
-            if any(key.startswith("sp:") for key in response):
+            if any(key.startswith(("ym:", "sp:")) for key in response):
                 text = "Выбери трек:"
             elif any(key.startswith("yt:") for key in response):
                 text = "Выбери формат:"
@@ -264,11 +251,14 @@ class BotHandlers:
                     operation_name="handle_callback",
                 )
 
-            if data.startswith("sp:"):
-                track_id = data.removeprefix("sp:")
-                if not _SPOTIFY_ID_PATTERN.fullmatch(track_id):
+            if data.startswith(("ym:", "sp:")):
+                source, _, track_id = data.partition(":")
+                pattern = (
+                    YOUTUBE_MUSIC_ID_PATTERN if source == "ym" else _SPOTIFY_ID_PATTERN
+                )
+                if not pattern.fullmatch(track_id):
                     raise InvalidCallbackDataError(
-                        "Spotify callback track id is invalid",
+                        "Music callback track id is invalid",
                         component="bot",
                         operation_name="handle_callback",
                     )
@@ -283,24 +273,15 @@ class BotHandlers:
                         ),
                         action=ChatAction.UPLOAD_DOCUMENT,
                     ):
-                        with TemporaryDirectory() as temp_dir:
-                            (
-                                file_path,
-                                thumbnail_path,
-                            ) = await self.download_service.download_on_spotify(
-                                track_id,
-                                Path(temp_dir),
-                            )
-
-                            await msg.answer_audio(
-                                audio=FSInputFile(file_path),
-                                thumbnail=FSInputFile(thumbnail_path)
-                                if thumbnail_path is not None
-                                else None,
-                            )
-                            logger.info(
-                                "Spotify audio sent user_id={}", callback.from_user.id
-                            )
+                        media = (
+                            await self.search_service.youtube_music_audio(track_id)
+                            if source == "ym"
+                            else await self.search_service.spotify_audio(track_id)
+                        )
+                        await self._send_audio(msg, media)
+                        logger.info(
+                            "Music audio sent user_id={}", callback.from_user.id
+                        )
                 finally:
                     await self._delete_message(loading_msg)
 
@@ -657,6 +638,18 @@ class BotHandlers:
             operation_name="handle_inline_query",
             public_message="Эта ссылка пока не поддерживается в inline-режиме",
         )
+
+    async def _send_audio(self, msg: Message, media: dict[str, str]) -> None:
+        with TemporaryDirectory() as temp_dir:
+            audio, thumbnail = await self.download_service.download_media(
+                media, Path(temp_dir)
+            )
+            await msg.answer_audio(
+                audio=FSInputFile(audio),
+                title=media.get("title"),
+                performer=media.get("artist"),
+                thumbnail=FSInputFile(thumbnail) if thumbnail is not None else None,
+            )
 
     @staticmethod
     async def _send_photos(msg: Message, photo_paths: list[Path]) -> None:

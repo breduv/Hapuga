@@ -37,7 +37,8 @@ def setup_router(
 
     router.callback_query.register(
         handlers.handle_callback,
-        F.data.startswith("sp:")
+        F.data.startswith("ym:")
+        | F.data.startswith("sp:")
         | F.data.startswith("yt:")
         | (F.data == "inline:pending"),
     )

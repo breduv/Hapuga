@@ -7,7 +7,6 @@ from app.core.urls import normalize_host
 from app.errors.base import AppError, DownloadError
 from app.models.search import TIKTOK_HOSTS
 from app.providers.gallerydl import GallerydlProvider
-from app.providers.spotify import SpotifyProvider
 from app.providers.thumbnail import CoverProvider
 from app.providers.ytdlp import YtdlpProvider
 
@@ -15,12 +14,10 @@ from app.providers.ytdlp import YtdlpProvider
 class DownloadService:
     def __init__(
         self,
-        spotify_provider: SpotifyProvider,
         ytdlp_provider: YtdlpProvider,
         cover_provaider: CoverProvider,
         gallerydl_provider: GallerydlProvider,
     ) -> None:
-        self.spotify_provider = spotify_provider
         self.ytdlp_provider = ytdlp_provider
         self.cover_provaider = cover_provaider
         self.gallerydl_provider = gallerydl_provider
@@ -32,13 +29,14 @@ class DownloadService:
         *,
         title: str | None = None,
         artist: str | None = None,
+        album: str | None = None,
         cover_url: str | None = None,
         cover_path: Path | None = None,
     ) -> Path | None:
         if title is not None and artist is not None:
             try:
                 await self.cover_provaider.set_mp3_metadata(
-                    audio_path, title=title, artist=artist
+                    audio_path, title=title, artist=artist, album=album
                 )
             except AppError as exc:
                 logger.warning(
@@ -108,6 +106,7 @@ class DownloadService:
                 output_dir,
                 title=media.get("title"),
                 artist=media.get("artist"),
+                album=media.get("album"),
                 cover_url=media.get("cover_url"),
                 cover_path=cover_path,
             )
@@ -149,32 +148,6 @@ class DownloadService:
         )
         logger.info("Gallery download completed photos_count={}", len(photo_paths))
         return photo_paths
-
-    async def download_on_spotify(
-        self, track_id: str, output_dir: Path
-    ) -> tuple[Path, Path | None]:
-        logger.info("Spotify selection download started track_id={}", track_id)
-        track = await self.spotify_provider.get_track(track_id)
-
-        audio_path, cover_path = await self.ytdlp_provider.download_audio(
-            query_or_url=f"{track.artist} - {track.title}",
-            output_dir=output_dir,
-        )
-
-        thumbnail_path = await self._prepare_audio(
-            audio_path,
-            output_dir,
-            title=track.title,
-            artist=track.artist,
-            cover_url=track.cover_url,
-            cover_path=cover_path,
-        )
-
-        logger.info(
-            "Spotify selection download completed thumbnail={}",
-            thumbnail_path is not None,
-        )
-        return audio_path, thumbnail_path
 
     async def download_on_youtube(
         self, url: str, format_id: str, output_dir: Path

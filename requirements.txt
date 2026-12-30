@@ -92,18 +92,14 @@ python-dotenv==1.2.2
     # via pydantic-settings
 python-socks[asyncio]==2.8.1
     # via aiohttp-socks
-redis==8.0.0
-    # via spotipy
 requests[socks]==2.34.2
     # via
     #   -r requirements.in
     #   gallery-dl
-    #   spotipy
     #   yt-dlp
+    #   ytmusicapi
 rich==15.0.0
     # via curl-cffi
-spotipy==2.26.0
-    # via -r requirements.in
 typing-extensions==4.15.0
     # via
     #   aiogram
@@ -117,7 +113,6 @@ typing-inspection==0.4.2
 urllib3==2.7.0
     # via
     #   requests
-    #   spotipy
     #   yt-dlp
 websockets==16.0
     # via yt-dlp
@@ -131,3 +126,5 @@ yt-dlp-ejs==0.8.0
     # via
     #   -r requirements.in
     #   yt-dlp
+ytmusicapi==1.12.5
+    # via -r requirements.in

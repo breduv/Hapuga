@@ -14,7 +14,7 @@
 
 Send a song title or a link. Choose a track or video quality when prompted,
 and get the file directly in your chat.
-Built with aiogram, Spotify search, yt-dlp, and gallery-dl.
+Built with aiogram, ytmusicapi, yt-dlp, and gallery-dl.
 
 [Features](#features) · [Quick start](#quick-start) · [Usage](#usage) · [Configuration](#configuration)
 
@@ -26,7 +26,7 @@ Built with aiogram, Spotify search, yt-dlp, and gallery-dl.
 
 | Feature | Description |
 | --- | --- |
-| 🔎 **Music search** | Find tracks through Spotify and choose from up to 10 results |
+| 🔎 **Music search** | Search YouTube Music by title or artist and choose from up to 10 songs |
 | 🎧 **MP3 audio** | Extract audio and add track metadata and cover art when available |
 | 🎬 **YouTube quality selection** | Choose an available video resolution or audio only |
 | 🖼️ **TikTok photo galleries** | Receive photos in media groups of up to 10 images |
@@ -35,22 +35,21 @@ Built with aiogram, Spotify search, yt-dlp, and gallery-dl.
 | 🌐 **Separate proxies** | Configure media downloads and Telegram connections independently |
 | 🐳 **Docker Compose** | Python, FFmpeg, ffprobe, and Deno included in the image |
 
-Spotify provides search results and metadata. Audio for Spotify tracks is found
-on YouTube by artist and title; the bot does not download audio from Spotify.
+Each search button points to a specific YouTube Music recording. For a Spotify
+track link, the bot reads the public Spotify embed and compares up to 10 YouTube
+Music results by title, artists, duration, and version. If it finds no match,
+send the song title to choose a recording yourself.
 
 ## Quick start
 
-You need Docker Compose, a Telegram bot token from BotFather, and a Spotify
-application's client ID and client secret. Spotify credentials are required
-by the current configuration even if you only plan to download videos.
+You need Docker Compose and a Telegram bot token from BotFather.
+No Spotify subscription or API credentials are required.
 
 1. Copy [`.env.example`](.env.example) to `.env`.
-2. Fill in the required credentials:
+2. Set the bot token in `.env`:
 
    ```dotenv
    BOT_TOKEN=your-telegram-bot-token
-   SPOTIFY_CLIENT_ID=your-spotify-client-id
-   SPOTIFY_CLIENT_SECRET=your-spotify-client-secret
    ```
 
 3. Start the bot from the project root:
@@ -64,15 +63,19 @@ Open the bot, send `/start`, then try `Daft Punk Get Lucky` or a supported link.
 The bot uses long polling; no public webhook endpoint is needed.
 Compose mounts `./data` at `/app/data` for optional cookie files.
 
+**Upgrading from Spotify search?** Keep your existing `.env`. You can remove
+the Spotify client ID and secret. Run `docker compose up -d --build` to install
+the new dependencies. Track buttons in older messages still work as Spotify links.
+
 ## Usage
 
 | Send to the bot | Result |
 | --- | --- |
-| A song title or artist and title | Spotify search results with track selection buttons |
+| A song title or artist | YouTube Music results with track selection buttons |
 | A Spotify track link | MP3 audio with Spotify metadata and cover art when available; `spotify.link` short links are resolved |
 | A regular YouTube video link | Available resolutions and an audio-only option |
 | A YouTube Shorts link | Video download |
-| A YouTube Music link | Audio download |
+| A YouTube Music link | MP3 of the linked recording with artist, title, album, and artwork when available |
 | A TikTok video or photo-post link | Video or photo gallery; short links are resolved automatically |
 | An Instagram or Pinterest video link | Video download, subject to extractor support and access |
 | A VK / VK Video link | A single video or clip; `/video…`, `/clip…`, `z=video…` / `z=clip…`, and `/video_ext.php` links are supported |
@@ -99,8 +102,8 @@ In any chat, type:
 Select **«Скачать»**. The bot posts **«Готовлю файл...»**, prepares the media,
 and replaces that message with the result.
 
-- Inline mode accepts links, not song-title searches. Regular YouTube links
-  require quality selection and should be sent directly to the bot.
+- Inline mode accepts links. Send song titles and regular YouTube links directly
+  to the bot to choose a track or video quality.
 - For a TikTok photo gallery, inline mode sends only the first image.
   Send the link directly to the bot to receive the full gallery.
 - Without `INLINE_CACHE_CHAT_ID`, each user must first start a private chat
@@ -117,18 +120,15 @@ Settings are loaded from environment variables and `.env` by
 | Variable | Required | Default | Purpose |
 | --- | :---: | --- | --- |
 | `BOT_TOKEN` | yes | — | Telegram bot token |
-| `SPOTIFY_CLIENT_ID` | yes | — | Spotify application client ID |
-| `SPOTIFY_CLIENT_SECRET` | yes | — | Spotify application client secret |
 | `COOKIES_FILE` | no | — | Netscape cookie filename inside `data/` |
-| `MEDIA_PROXY` | no | — | Proxy for Spotify, yt-dlp, gallery-dl, and cover downloads |
+| `MEDIA_PROXY` | no | — | Proxy for YouTube Music, Spotify, short links, yt-dlp, gallery-dl, and cover downloads |
 | `TELEGRAM_PROXY` | no | — | Proxy for Telegram Bot API connections |
 | `LOG_LEVEL` | no | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, or `CRITICAL` |
-| `SEARCH_LIMIT` | no | `5` | Number of Spotify search results; 1–10 |
+| `SEARCH_LIMIT` | no | `5` | Maximum number of YouTube Music results shown in chat (1–10) |
 | `MAX_UPLOAD_SIZE_MB` | no | `49` | Maximum size of each media file; at least 1 MB |
 | `INLINE_CACHE_CHAT_ID` | no | — | Chat or channel ID for temporary inline uploads |
 
-Leave unused proxies empty. `MEDIA_PROXY` does not apply to the initial
-HTTP request that resolves a short TikTok link.
+Leave unused proxies empty.
 
 ### YouTube cookies
 
@@ -141,9 +141,8 @@ HTTP request that resolves a short TikTok link.
    ```
 
 For direct media links and YouTube format lookup, yt-dlp starts without cookies
-and can retry with them if extraction fails. When the bot searches YouTube for
-a Spotify track by artist and title, yt-dlp starts with cookies and can retry
-without them. Leave `COOKIES_FILE` empty to run without cookies.
+and can retry with them if extraction fails. YouTube Music search does not use
+this file. Leave `COOKIES_FILE` empty to run without cookies.
 If a filename is configured but the file is missing, settings validation
 prevents startup. Cookies do not guarantee access to restricted content.
 
@@ -235,7 +234,7 @@ app/
 ├── core/         # Settings and logging
 ├── errors/       # Application errors and user-facing messages
 ├── models/       # Input kinds, track metadata, and video formats
-├── providers/    # Spotify, yt-dlp, gallery-dl, covers, and MP3 tags
+├── providers/    # YouTube Music, Spotify, yt-dlp, gallery-dl, covers, and MP3 tags
 └── services/     # Input routing, search, and download coordination
 
 data/             # Optional cookies; mounted by Compose
@@ -249,8 +248,10 @@ processing finishes. The bot does not maintain a permanent media library.
 
 ## Privacy and limitations
 
-- Spotify search and YouTube matching may return a different recording,
-  remix, or performance. Check the downloaded track.
+- The bot sends search terms to YouTube Music. For Spotify links, it requests
+  the public track page from Spotify and sends the artist and title to YouTube Music.
+- Spotify and YouTube Music catalogues differ. Automatic matching can select
+  a different recording. To specify an exact version, send its YouTube Music link.
 - Platform changes may require dependency updates. The bot does not support
   arbitrary URLs, Spotify playlists, or Instagram photo galleries.
 - Files must satisfy both the configured size limit and Telegram's limits.

@@ -16,10 +16,6 @@ class Settings(BaseSettings):
 
     bot_token: SecretStr
 
-    spotify_client_id: str
-
-    spotify_client_secret: SecretStr
-
     media_proxy: SecretStr | None = Field(default=None)
 
     telegram_proxy: SecretStr | None = Field(default=None)

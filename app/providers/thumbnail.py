@@ -252,7 +252,9 @@ class CoverProvider:
         )
         logger.debug("MP3 cover embedded")
 
-    def _set_mp3_metadata(self, mp3_path: Path, *, title: str, artist: str) -> None:
+    def _set_mp3_metadata(
+        self, mp3_path: Path, *, title: str, artist: str, album: str | None = None
+    ) -> None:
         try:
             try:
                 tags = EasyID3(mp3_path)
@@ -262,6 +264,8 @@ class CoverProvider:
 
             tags["title"] = title
             tags["artist"] = artist
+            if album:
+                tags["album"] = album
 
             tags.save(mp3_path)
         except (MutagenError, OSError) as exc:
@@ -274,9 +278,9 @@ class CoverProvider:
             ) from exc
 
     async def set_mp3_metadata(
-        self, mp3_path: Path, *, title: str, artist: str
+        self, mp3_path: Path, *, title: str, artist: str, album: str | None = None
     ) -> None:
         await asyncio.to_thread(
-            self._set_mp3_metadata, mp3_path, title=title, artist=artist
+            self._set_mp3_metadata, mp3_path, title=title, artist=artist, album=album
         )
         logger.debug("MP3 metadata written")

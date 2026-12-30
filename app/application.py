@@ -9,6 +9,7 @@ from app.core.config import Settings
 from app.providers.gallerydl import GallerydlProvider
 from app.providers.spotify import SpotifyProvider
 from app.providers.thumbnail import CoverProvider
+from app.providers.youtube_music import YouTubeMusicProvider
 from app.providers.ytdlp import YtdlpProvider
 from app.services.download_service import DownloadService
 from app.services.search_service import SearchService
@@ -32,18 +33,17 @@ async def run_application(settings: Settings) -> None:
     bot = Bot(token=settings.bot_token.get_secret_value(), session=session)
     dispatcher = Dispatcher()
 
-    spotify_provider = SpotifyProvider(settings)
     ytdlp_provider = YtdlpProvider(settings)
     cover_provaider = CoverProvider(settings)
     gallerydl_provider = GallerydlProvider(settings)
 
     search_service = SearchService(
-        spotify_provider=spotify_provider,
+        spotify_provider=SpotifyProvider(settings),
+        music_provider=YouTubeMusicProvider(settings),
         ytdlp_provider=ytdlp_provider,
         settings=settings,
     )
     download_service = DownloadService(
-        spotify_provider=spotify_provider,
         ytdlp_provider=ytdlp_provider,
         cover_provaider=cover_provaider,
         gallerydl_provider=gallerydl_provider,
