@@ -43,7 +43,6 @@ send the song title to choose a recording yourself.
 ## Quick start
 
 You need Docker Compose and a Telegram bot token from BotFather.
-No Spotify subscription or API credentials are required.
 
 1. Copy [`.env.example`](.env.example) to `.env`.
 2. Set the bot token in `.env`:
@@ -62,10 +61,6 @@ Open the bot, send `/start`, then try `Daft Punk Get Lucky` or a supported link.
 
 The bot uses long polling; no public webhook endpoint is needed.
 Compose mounts `./data` at `/app/data` for optional cookie files.
-
-**Upgrading from Spotify search?** Keep your existing `.env`. You can remove
-the Spotify client ID and secret. Run `docker compose up -d --build` to install
-the new dependencies.
 
 ## Usage
 
